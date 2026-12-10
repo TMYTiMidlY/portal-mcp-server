@@ -125,6 +125,17 @@ Encrypted private keys should be unlocked once via `ssh-agent`
 automatically. For headless / CI environments use `passphrase_command:`
 in `hosts.yaml`.
 
+Trusted local MCP launch configuration can explicitly enable
+`PORTAL_SSH_AGENT_DISCOVERY=launchctl` for macOS stdio. Only when
+`SSH_AUTH_SOCK` is absent does Portal use an existing Unix socket owned by the
+current user in the current login context. Discovery is off by default, does
+not run for HTTP or on other platforms, and does not override an existing
+environment value, `IdentityAgent`, or `use_ssh_agent: false`. This gives
+Portal the ability to request signatures from the agent's loaded keys, not to
+export private keys; do not enable it in untrusted project or multi-tenant
+configuration. Diagnostics report source and status, never socket paths,
+keys, or passphrases.
+
 #### Password auth — opt-in, narrow side-channel
 
 The whole-of-system constraint: **no password (or path to a password)

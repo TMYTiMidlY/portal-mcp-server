@@ -105,6 +105,14 @@
 加密私钥应经 `ssh-agent` 解锁一次（`ssh-add`）；asyncssh 通过 `$SSH_AUTH_SOCK` 自动发现
 agent。headless / CI 环境用 `hosts.yaml` 里的 `passphrase_command:`。
 
+macOS 本地 stdio 进程可由可信的 MCP 启动配置显式启用
+`PORTAL_SSH_AGENT_DISCOVERY=launchctl`，只在 `SSH_AUTH_SOCK` 不存在时使用
+当前登录上下文中已存在的、当前用户拥有的 Unix socket。默认关闭，不在 HTTP
+或其他平台上发现，也不覆盖已设置的环境变量、`IdentityAgent` 或
+`use_ssh_agent: false`。这会赋予 Portal 使用该 agent 已加载密钥进行签名的能力，
+而非导出私钥；不要在不可信的项目或多租户配置中启用。诊断只报告入口来源和
+状态，不包含 socket 路径、密钥或口令。
+
 #### 密码认证——opt-in 的窄侧信道
 
 全系统的约束：**任何密码（或指向密码的路径）都不流经 MCP 工具面、LLM 上下文、或

@@ -285,9 +285,12 @@ command = "portal-mcp-server"
 args = []
 # 零安装：command = "uvx"，args = ["portal-mcp-server@latest"]
 
-# 可选：显式传入 agent socket；换成实际路径
-[mcp_servers.portal.env]
-SSH_AUTH_SOCK = "/run/user/1000/ssh-agent.socket"
+# 可选：从 Codex 已有的环境显式转发（不需要硬编码路径）
+env_vars = ["SSH_AUTH_SOCK"]
+
+# 或者显式指定固定 socket；换成实际路径
+# [mcp_servers.portal.env]
+# SSH_AUTH_SOCK = "/run/user/1000/ssh-agent.socket"
 ```
 
 启动 Codex 后在 TUI 输入 `/mcp` 确认 `portal` 已加载。
@@ -394,7 +397,8 @@ Portal 通过 AsyncSSH 选择 agent 入口，**不会扫描机器上所有 agent
 
 1. 连接读取的 SSH 配置中有 `IdentityAgent` 时，使用该入口。
 2. 否则读取 **Portal 进程环境中的 `SSH_AUTH_SOCK`**。这个变量可以由 MCP 客户端从父进程环境传入，也可以在 MCP 配置的 `env` 中显式指定。
-3. 没有可用 agent 时，是否能连接取决于可读取的密钥文件、私钥口令或其他已配置认证来源。
+3. macOS 本地 stdio 可显式选择下文的 launchctl 发现方式，为缺失（而非空字符串或失效值）的 `SSH_AUTH_SOCK` 补充登录会话入口；不改变以上优先级。
+4. 没有可用 agent 时，是否能连接取决于可读取的密钥文件、私钥口令或其他已配置认证来源。
 
 例如，Linux 上一个已经启动的用户级 agent 固定监听 `/run/user/1000/ssh-agent.socket`，可在 SSH 配置中写：
 
@@ -423,6 +427,22 @@ Host *
 ```
 
 示例中的 UID `1000` 需要换成实际值，或使用已有 agent 提供的路径。MCP 客户端可能筛选继承的环境，GUI 客户端也未必继承终端环境；显式配置 `env` 能避免这一差异。修改启动环境后，重新启动 MCP server。在另一个终端后来执行 `export`，不会更新已运行 Portal 的环境。
+
+如果 MCP host 本身有该环境变量，优先使用其转发机制，例如 Claude Code 支持的 `"env": {"SSH_AUTH_SOCK": "${SSH_AUTH_SOCK}"}` 或 Codex 的 `env_vars = ["SSH_AUTH_SOCK"]`。不同 host 的变量展开规则不同；JSON/TOML 不会执行 shell 命令替换，且直接启动的 stdio 子进程不一定读取 `.bashrc`。
+
+**macOS：显式使用登录会话的 ssh-agent（无需包装脚本）**
+
+从 Finder/Dock 等启动的 host 若没有 `SSH_AUTH_SOCK`，可在可信的本地 Portal MCP server 条目中设置：
+
+```json
+"env": {
+  "PORTAL_SSH_AGENT_DISCOVERY": "launchctl"
+}
+```
+
+Codex 对应在 `[mcp_servers.portal.env]` 中设置 `PORTAL_SSH_AGENT_DISCOVERY = "launchctl"`。此时无需再写固定的 socket 路径，也不要同时设置空字符串或未展开的 `SSH_AUTH_SOCK`。
+
+默认关闭；仅 macOS 的本地 CLI stdio 启动时生效。Portal 在环境变量不存在时通过 `/bin/launchctl getenv SSH_AUTH_SOCK` 查询当前登录会话，确认结果为当前用户拥有的绝对 Unix socket 后，供 AsyncSSH 使用。已有（包括空或失效的）环境值、SSH 配置的 `IdentityAgent`（含 `none`）和主机的 `use_ssh_agent: false` 均不被覆盖。不会启动 agent、搜索其他用户的 socket 或自动加载密钥；HTTP 及其他平台不执行发现。启用意味着本地 Portal 可使用该 agent 中已加载密钥进行签名，请仅在可信的本地用户级配置中启用。若 socket 后续失效，修正启动环境后重启 MCP server。
 
 密钥可以复用到被移除或 agent 重启；它的缓存寿命与 OpenSSH `ControlPersist`、Portal 连接池的连接寿命各自独立。agent socket 必须对运行 Portal 的用户可访问。
 
@@ -767,6 +787,7 @@ Portal 自身的设置使用 `PORTAL_*` 前缀，在 MCP server 的 `env` 中传
 | `PORTAL_POLICIES_YAML` | 安全策略 | `~/.config/portal-mcp-server/policies.yaml` |
 | `PORTAL_SECRETS_YAML` | secret 命令来源 | `~/.config/portal-mcp-server/secrets.yaml` |
 | `PORTAL_SSH_CONFIG` | SSH 配置读取范围 | 用户配置 + 系统 fallback；可用绝对路径或 `none` |
+| `PORTAL_SSH_AGENT_DISCOVERY` | macOS 本地 stdio 缺少 agent 环境时的登录会话发现 | `off`；显式设为 `launchctl` 启用 |
 | `PORTAL_LOG_DIR` | 审计与服务日志 | `~/.local/state/portal-mcp-server/log/` |
 | `PORTAL_CREDENTIAL_AGENT_SOCKET` | Portal 凭据服务地址 | 安装器写入的 `agent.json` |
 
@@ -873,6 +894,8 @@ Portal 的能力取决于运行 server 的用户权限、SSH 身份、已配置�
 ### 终端 SSH 能连，Portal 却提示认证失败
 
 终端可能已解锁私钥或复用 OpenSSH master；Portal 使用自己的 AsyncSSH 连接。先核对实际入口：
+
+在 Portal 调用 `inspect(view="server")`，查看 `ssh_agent`：`source` 表示环境入口来源（`none`、`environment`、`launchctl`）；`environment_status` 区分缺失、空值、socket 存在或无效（Windows 仅检查是否配置）；`discovery_mode` 与 `discovery_status` 表示发现配置及启动结果。此诊断不输出 socket 路径或密钥，也不能证明 agent 已加载正确的密钥或某一主机实际采用该入口（SSH 配置可能覆盖它）。
 
 ```bash
 ssh -G web01

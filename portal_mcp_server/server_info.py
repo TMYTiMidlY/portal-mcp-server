@@ -46,6 +46,7 @@ def server_info() -> dict:
           "started_at":     <epoch float>,
           "uptime_s":       <float>,
           "transport":      "stdio" | "streamable_http" | None,
+          "ssh_agent":      {...},  # path-free process environment status
           "config": {
               "hosts_yaml":    "<resolved path>",
               "policies_yaml": "<resolved path>",
@@ -59,6 +60,7 @@ def server_info() -> dict:
     # import risk with paths.py.
     from .paths import (default_log_dir, hosts_yaml_path,
                         policies_yaml_path, secrets_yaml_path)
+    from .ssh_agent import ssh_agent_info
     now = time.time()
     return {
         "version": _VERSION,
@@ -69,6 +71,7 @@ def server_info() -> dict:
         "started_at": round(_STARTED_AT, 1),
         "uptime_s": round(now - _STARTED_AT, 1),
         "transport": _TRANSPORT,
+        "ssh_agent": ssh_agent_info(),
         "config": {
             "hosts_yaml":    str(hosts_yaml_path()),
             "policies_yaml": str(policies_yaml_path()),

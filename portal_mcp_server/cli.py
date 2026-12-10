@@ -28,6 +28,7 @@ from .audit import audit_log, get_history, get_audit_stats
 from .security import get_policy
 from .safety import normalize_host_name
 from .server_info import server_info, set_transport as _set_server_transport
+from .ssh_agent import configure_ssh_agent, ssh_agent_info
 from .remote_text_editor import (
     remote_read as _re_read,
     remote_patch as _re_patch,
@@ -840,7 +841,8 @@ def inspect(view: Literal["snapshot", "server", "sessions",
         all-at-once diagnostic. (Hosts and tunnels are intentionally absent —
         see the note above.)
     - view="server": just the server-level metadata (version, python_version,
-        pid, started_at, uptime_s, transport, resolved config paths). Cheap;
+        pid, started_at, uptime_s, transport, resolved config paths, and
+        path-free SSH agent environment status). Cheap;
         use this when you only need to know "which version am I talking to?"
         without pulling the full snapshot.
     - view="sessions": the `host → session_id` map of cached persistent bash
@@ -2382,6 +2384,10 @@ def main() -> None:
     args = parser.parse_args()
 
     _set_server_transport(args.transport)
+    configure_ssh_agent(args.transport)
+    agent_info = ssh_agent_info()
+    if agent_info["discovery_mode"] != "off":
+        logger.info("SSH agent discovery: %s", agent_info["discovery_status"])
     logger.info(
         f"portal-mcp-server v{_si._VERSION} starting | transport={args.transport}")
 

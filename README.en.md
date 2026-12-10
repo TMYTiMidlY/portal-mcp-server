@@ -270,9 +270,12 @@ command = "portal-mcp-server"
 args = []
 # Zero-install: command = "uvx", args = ["portal-mcp-server@latest"]
 
-# Optional: pass the agent socket explicitly; use your actual path
-[mcp_servers.portal.env]
-SSH_AUTH_SOCK = "/run/user/1000/ssh-agent.socket"
+# Optional: forward the existing Codex environment (no hardcoded path)
+env_vars = ["SSH_AUTH_SOCK"]
+
+# Or specify a fixed socket explicitly; use your actual path
+# [mcp_servers.portal.env]
+# SSH_AUTH_SOCK = "/run/user/1000/ssh-agent.socket"
 ```
 
 </details>
@@ -376,7 +379,8 @@ Portal uses AsyncSSH to select an agent endpoint. **It does not scan every agent
 
 1. If the SSH config used for the connection defines `IdentityAgent`, use that endpoint.
 2. Otherwise read **`SSH_AUTH_SOCK` from the Portal process environment**. The MCP client may pass it through from its parent environment, or set it explicitly in the server's `env` configuration.
-3. Without a usable agent, authentication depends on readable key files, available passphrases, or other configured sources.
+3. Local macOS stdio servers can opt in to launchctl discovery below to fill a missing (not empty or stale) `SSH_AUTH_SOCK`, without changing this precedence.
+4. Without a usable agent, authentication depends on readable key files, available passphrases, or other configured sources.
 
 For example, an already-running Linux user agent listening at `/run/user/1000/ssh-agent.socket` can be selected in SSH config:
 
@@ -405,6 +409,22 @@ Alternatively, pass the endpoint explicitly to the MCP server:
 ```
 
 Replace the example UID `1000` or use your existing agent's path. MCP clients may filter inherited variables, and GUI clients may not inherit your terminal environment; an explicit `env` setting avoids that difference. Restart the MCP server after changing its launch environment. Running `export` later in another terminal does not update an existing Portal process.
+
+When the MCP host already has the variable, prefer its forwarding mechanism, e.g. Claude Code's `"env": {"SSH_AUTH_SOCK": "${SSH_AUTH_SOCK}"}` or Codex's `env_vars = ["SSH_AUTH_SOCK"]`. Expansion syntax varies by host; JSON/TOML do not execute shell command substitution, and a directly spawned stdio server need not read `.bashrc`.
+
+**macOS: opt in to the login-session SSH agent (no wrapper needed)**
+
+If a host launched from Finder/Dock lacks `SSH_AUTH_SOCK`, set this in the trusted local Portal MCP server entry:
+
+```json
+"env": {
+  "PORTAL_SSH_AGENT_DISCOVERY": "launchctl"
+}
+```
+
+For Codex, set `PORTAL_SSH_AGENT_DISCOVERY = "launchctl"` under `[mcp_servers.portal.env]`. No fixed socket path is needed; do not also set an empty or unexpanded `SSH_AUTH_SOCK`.
+
+Discovery is off by default and runs only during local macOS CLI stdio startup. When the environment variable is absent, Portal queries the current login context with `/bin/launchctl getenv SSH_AUTH_SOCK` and requires an absolute Unix socket owned by the current user before offering it to AsyncSSH. Existing environment values (even empty or stale ones), SSH config's `IdentityAgent` (including `none`), and a host's `use_ssh_agent: false` are not overridden. Portal does not start an agent, search other users' sockets, or load keys. Discovery does not run for HTTP or on other platforms. Enabling it lets local Portal use the loaded agent keys for signatures; opt in only in trusted local user-level configuration. If the socket becomes stale later, correct the launch environment and restart the MCP server.
 
 Loaded keys remain usable until removed or the agent restarts. Their cache lifetime is independent of OpenSSH `ControlPersist` and Portal's connection-pool lifetime. The socket must be accessible to the user running Portal.
 
@@ -756,6 +776,7 @@ These are Linux defaults. Other platforms use their corresponding user configura
 | `PORTAL_POLICIES_YAML` | Security policy | `~/.config/portal-mcp-server/policies.yaml` |
 | `PORTAL_SECRETS_YAML` | Secret command sources | `~/.config/portal-mcp-server/secrets.yaml` |
 | `PORTAL_SSH_CONFIG` | SSH config source selection | User config + system fallback; absolute path or `none` supported |
+| `PORTAL_SSH_AGENT_DISCOVERY` | Login-session agent discovery for local macOS stdio when the environment is missing | `off`; explicitly set `launchctl` to enable |
 | `PORTAL_LOG_DIR` | Audit and server logs | `~/.local/state/portal-mcp-server/log/` |
 | `PORTAL_CREDENTIAL_AGENT_SOCKET` | Portal credential-service endpoint | Installed `agent.json` |
 
@@ -857,6 +878,8 @@ See [SECURITY.en.md](./SECURITY.en.md) for the full threat model, peer checks, a
 ### Terminal SSH works, but Portal authentication fails
 
 Your terminal may have unlocked a key or reused an OpenSSH master connection; Portal uses its own AsyncSSH connection. Check the actual endpoint:
+
+Call Portal's `inspect(view="server")` and check `ssh_agent`: `source` identifies the environment endpoint source (`none`, `environment`, or `launchctl`); `environment_status` distinguishes missing, empty, existing socket, or invalid (on Windows, only whether it is configured); `discovery_mode` and `discovery_status` describe the discovery setting and startup outcome. This diagnostic does not expose socket paths or keys, prove that the agent has the required key, or identify a particular host's effective endpoint (SSH config may override it).
 
 ```bash
 ssh -G web01

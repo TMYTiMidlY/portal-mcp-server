@@ -18,6 +18,7 @@ from asyncssh.config import SSHClientConfig
 import yaml
 
 from .safety import normalize_host_name
+from .ssh_agent import permission_denied_hint
 
 logger = logging.getLogger("portal_mcp.connections")
 
@@ -1192,7 +1193,7 @@ class ConnectionManager:
             logger.info(f"Opening SSH connection to {host_name} ({cfg.user}@{cfg.host}:{cfg.port})")
             try:
                 conn = await asyncssh.connect(**kwargs)
-            except asyncssh.PermissionDenied:
+            except asyncssh.PermissionDenied as exc:
                 # Key auth refused. If this is a key-mode host (or a
                 # ~/.ssh/config alias) AND we have a side-channel password
                 # (`portal ssh set` cache or hosts.yaml password_command),
@@ -1203,6 +1204,12 @@ class ConnectionManager:
                     raise
                 pw = await self._resolve_ssh_password(cfg)
                 if pw is None:
+                    if cfg.use_ssh_agent is not False:
+                        hint = permission_denied_hint()
+                        if hint:
+                            raise asyncssh.PermissionDenied(
+                                f"{exc.reason}. {hint}", exc.lang,
+                            ) from exc
                     raise
                 logger.info(
                     "Key auth refused by '%s'; retrying with side-channel "
