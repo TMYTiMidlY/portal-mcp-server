@@ -1,3 +1,9 @@
+## v4.0.4 (2026-12-10)
+
+### Fix
+
+- discover macOS login SSH agent on explicit opt-in
+
 ## v4.0.3 (2026-09-24)
 
 ### Fix
